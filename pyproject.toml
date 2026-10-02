@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coref-detr"
+version = "1.0.0"
+description = "CoRef-DETR: decoupled global context and selective boundary-category refinement for underwater instance segmentation"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "The CoRef-DETR Authors" }]
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.1",
+    "torchvision>=0.20",
+    "numpy>=1.24",
+    "pillow>=10.0",
+    "pycocotools>=2.0.7",
+    "scipy>=1.10",
+    "albumentations>=1.4.24,<3",
+    "kornia>=0.8,<1",
+]
+keywords = ["instance segmentation", "underwater", "detection transformer", "RF-DETR", "DINOv2"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "ruff>=0.5"]
+
+[project.scripts]
+coref-detr-train = "coref_detr.cli.train:main"
+coref-detr-soup = "coref_detr.cli.soup:main"
+coref-detr-fit-pbr = "coref_detr.cli.fit_pbr:main"
+coref-detr-fit-probe = "coref_detr.cli.fit_probe:main"
+coref-detr-predict = "coref_detr.cli.predict:main"
+coref-detr-evaluate = "coref_detr.cli.evaluate:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+src = ["src"]

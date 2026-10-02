@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# data, weights, and outputs (downloaded or produced locally; root folders only, so that the
+# coref_detr.data package is not ignored)
+/data/
+/weights/
+/runs/
+/outputs/
+*.pth
+*.pt
+*.npz
+*.safetensors
+predictions*.json
+
+# editors and OS
+.vscode/
+.idea/
+.DS_Store
