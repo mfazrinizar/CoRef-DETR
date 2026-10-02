@@ -116,7 +116,7 @@ class Predictor:
 
 
 def to_coco(recs: list[dict]) -> list[dict]:
-    """COCO results (keeps the bbox: the USIS16K area convention reads it for empty masks)."""
+    """COCO results, with the detector's box (the evaluator scores the masks and ignores the box)."""
     return [{"image_id": r["image_id"], "category_id": r["category_id"], "bbox": r["bbox"],
              "segmentation": r["segmentation"], "score": r["score"]} for r in recs]
 

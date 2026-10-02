@@ -12,7 +12,7 @@ unchanged.
 ------------------------------
 
 These files contain no third-party code. They use PyTorch, torchvision, NumPy, Pillow, SciPy, pycocotools,
-Albumentations and Kornia only as installed dependencies.
+Albumentations and Kornia (and, in the latency benchmark, Triton, TensorRT and onnx) only as installed dependencies.
 
   src/coref_detr/__init__.py       package interface
   src/coref_detr/post_training/    the post-training components: weight soup (W), proposal selection (P), layer
@@ -22,16 +22,22 @@ Albumentations and Kornia only as installed dependencies.
   src/coref_detr/inference/        inference pipeline
   src/coref_detr/evaluation/       COCO mask-AP evaluation
   src/coref_detr/cli/              command-line tools
+  src/coref_detr/benchmarks/       latency benchmark: the timing protocol, the TensorRT pipeline and engines, the GPU
+                                   kernels after the detector, command line (except export.py, see section 2). The
+                                   kernels reproduce the arithmetic of PyTorch's bilinear upsampling and of Pillow's
+                                   BICUBIC resampling, so that their outputs are bit-identical; no code of either is
+                                   included.
+  docs/benchmark.md                the latency methodology
   tests/                           tests
 
 
-2. Code adapted from other works (src/coref_detr/models/, src/coref_detr/data/coco_instances.py,
-   src/coref_detr/data/augment.py)
-------------------------------------------------------------------------------------------------
+2. Code adapted from other works (src/coref_detr/models/, src/coref_detr/benchmarks/export.py,
+   src/coref_detr/data/coco_instances.py, src/coref_detr/data/augment.py)
+----------------------------------------------------------------------------------------------
 
-The detector and the training data transforms are adapted from RF-DETR, which builds on LW-DETR, Conditional DETR,
-DETR and Deformable DETR. Under each work are the files that contain code from it (file names without a folder are in
-src/coref_detr/models/).
+The detector, its ONNX export and the training data transforms are adapted from RF-DETR, which builds on LW-DETR,
+Conditional DETR, DETR and Deformable DETR. Under each work are the files that contain code from it (file names
+without a folder are in src/coref_detr/models/).
 
 RF-DETR
   Copyright (c) 2025 Roboflow, Inc.
@@ -42,6 +48,8 @@ RF-DETR
   - the transformer with deformable attention;
   - the segmentation head, matcher and criterion;
   - pretrained-weight loading and utilities.
+  And src/coref_detr/benchmarks/export.py: the ONNX export settings of RF-DETR's export_onnx and the outputs of
+  LWDETR.forward_export.
   And src/coref_detr/data/coco_instances.py, src/coref_detr/data/augment.py: the COCO target conversion, the
   square-resize transforms and the Kornia GPU augmentation of RF-DETR's training data.
 
@@ -49,7 +57,7 @@ LW-DETR
   Copyright (c) 2024 Baidu
   Apache License 2.0, https://github.com/Atten4Vis/LW-DETR
   __init__.py, backbone.py, box_ops.py, criterion.py, lwdetr.py, matcher.py, misc.py, ms_deform_attn.py,
-  position_encoding.py, projector.py, transformer.py
+  position_encoding.py, projector.py, transformer.py; src/coref_detr/benchmarks/export.py (through RF-DETR's exporter)
 
 Conditional DETR
   Copyright (c) 2021 Microsoft
@@ -110,6 +118,8 @@ Downloaded at run time:
 - RF-DETR-Seg Small, trained on COCO (Roboflow; Apache License 2.0). Training starts from it, so the CoRef-DETR
   detector weights are fine-tuned from it.
 - DINOv2-B, facebook/dinov2-base (Meta; Apache License 2.0). It is the frozen crop encoder of the category branch.
+- DINOv2-S, facebook/dinov2-small (Meta; Apache License 2.0), only for the latency benchmark's DINOv2-S operating
+  point.
 
 The released weights (see README) were trained on UIIS, UIIS10K, USIS10K and USIS16K. These datasets are not included
 and remain under their authors' terms. The retrained competing models (folders WaterMask/, Clarity-Former/ and

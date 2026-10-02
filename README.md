@@ -39,6 +39,7 @@ Python 3.10 or later and PyTorch 2.1 or later (CUDA recommended).
 ```bash
 pip install -e .            # torch, torchvision, numpy, pillow, pycocotools, scipy
 pip install -e ".[dev]"     # adds pytest and ruff; run the tests with `pytest`
+pip install -e ".[benchmark]"   # adds onnx, TensorRT 10 and Triton for the latency benchmark (see Latency)
 ```
 
 ## Code layout
@@ -57,7 +58,9 @@ src/coref_detr/
 ├── training/               training loop of one seed: parameter groups and schedule, weight EMA, validation
 ├── inference/              end-to-end predictor: the detector with the post-training components
 ├── evaluation/             COCO mask AP with the paper's conventions
+├── benchmarks/             latency as in the paper: protocol, TensorRT pipeline, GPU kernels, coref-detr-benchmark
 └── cli/                    the coref-detr-* commands, thin wrappers over the packages above
+docs/benchmark.md           the latency methodology
 tests/                      unit tests (pytest)
 ```
 
@@ -75,8 +78,8 @@ data/<protocol>/{train,valid,test}/_annotations.coco.json + images
 | `uiis` | UIIS ([Lian et al., ICCV 2023](https://doi.org/10.1109/ICCV51070.2023.00126)) | 7 | 691 |
 | `uiis10k` | UIIS10K ([Li et al., 2025](https://arxiv.org/abs/2505.15581)) | 10 | 2,010 |
 | `usis10k` | USIS10K, class-agnostic ([Lian et al., ICML 2024](https://arxiv.org/abs/2406.06039)) | 1 | 1,596 |
-| `usis10k_multi` | USIS10K, multi-class | 7 | 1,596 |
-| `usis16k` | USIS16K ([Hong et al., 2025](https://arxiv.org/abs/2506.19472)), official 7:2:1 split | 158 | 3,370 |
+| `usis10k_multi` | USIS10K, seven-class | 7 | 1,596 |
+| `usis16k` | USIS16K ([Hong et al., 2025](https://arxiv.org/abs/2506.19472)), released split (11,242 / 1,539 / 3,370 images) | 158 | 3,370 |
 
 UIIS has no validation partition separate from its test partition, so its `valid` and `test` folders hold the same 691
 images. Mask AP uses COCO size strata on every protocol except USIS16K, whose strata are fractions of the image area
@@ -137,6 +140,29 @@ p = Predictor("weights/CoRef-DETR/coref-detr_uiis10k_detector.pth", refiner="wei
 instances = p("image.jpg")   # dicts: category_id, score, bbox (xywh), segmentation (RLE)
 ```
 
+## Latency
+
+The paper times every method on one NVIDIA T4 with one protocol: batch 1, 10 warm-up images, then 200 test images
+back to back, from the upload of the decoded image to the final masks, scores and categories in host memory.
+CoRef-DETR runs as a TensorRT pipeline: two detector engines around proposal selection, GPU kernels for PBR, Q and the
+mask output, and engines for the refiner and the crop encoder. `coref-detr-benchmark` repeats these measurements. It
+needs a CUDA GPU, TensorRT 10 (the paper used 10.16.1.11) and, for the engine-only numbers, `trtexec`.
+[docs/benchmark.md](docs/benchmark.md) gives the full methodology and the commands for every row of Table 4.
+
+```bash
+pip install -e ".[benchmark]"
+
+# end to end: CoRef-DETR + CPC with FP16 detector engines on the first 210 UIIS10K test images (Table 4)
+coref-detr-benchmark e2e --system coref --protocol uiis10k --cpc --precision fp16 --split data/uiis10k/test \
+    --out runs/latency_coref_uiis10k_fp16.json
+
+# FP32 detector engines (the accuracy reported in the paper), checking the GPU kernels against the reference path first
+coref-detr-benchmark e2e --system coref --protocol uiis10k --cpc --precision fp32 --split data/uiis10k/test --verify 12
+
+# the detector alone with the paper's trtexec commands (FP16, median GPU compute time; 8.36 ms on the paper's T4)
+coref-detr-benchmark trtexec --system coref --protocol uiis10k --workdir runs/trtexec
+```
+
 ## Reproduce
 
 All steps run per protocol. The commands use UIIS10K.
@@ -174,8 +200,8 @@ The training settings are the paper's:
 - **Checkpoint selection.** Validation every 2 epochs (use `--eval-every 1` on USIS16K); the best of the live and the
   EMA weights is kept.
 
-The paper ran its augmentation with Albumentations and Kornia on two T4 GPUs, and its mixed-precision training is not
-bit-reproducible. This implementation reproduces these settings with torchvision. The activation rule chose soft fusion
+Augmentation follows Supplementary Table S3 of the paper. Mixed-precision training on GPUs is not bit-reproducible, so a
+retrained model can differ slightly from the released weights. The activation rule chose soft fusion
 on USIS16K and the gate on UIIS10K and USIS10K-M; UIIS takes the gate by default. `coref-detr-predict` uses these
 regimes; `--regime` overrides them.
 
@@ -199,9 +225,10 @@ For the other protocols the paper uses the authors' own released weights, which 
 
 CoRef-DETR is released under the Apache License 2.0 (`LICENSE`), Copyright 2026 The CoRef-DETR Authors.
 
-The detector code in `src/coref_detr/models/` is adapted from [RF-DETR](https://github.com/roboflow/rf-detr)
-(Apache-2.0), which builds on LW-DETR, Conditional DETR, DETR and Deformable DETR. The DINOv2 modules are adapted
-from HuggingFace Transformers. Each adapted file keeps its original notices.
+The detector code in `src/coref_detr/models/` and its ONNX export in `src/coref_detr/benchmarks/export.py` are adapted
+from [RF-DETR](https://github.com/roboflow/rf-detr) (Apache-2.0), which builds on LW-DETR, Conditional DETR, DETR and
+Deformable DETR. The DINOv2 modules are adapted from HuggingFace Transformers. Each adapted file keeps its original
+notices.
 
 `NOTICE` lists every adapted work with its copyright, its license and the files that use it. It also includes the
 license texts of the three works not under Apache-2.0 (ConvNeXt, Deformable-Convolution-V2-PyTorch, torchvision).
