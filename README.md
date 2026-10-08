@@ -19,19 +19,16 @@ CoRef-DETR-HR uses the same stages on a detector that reads the full 576-pixel i
 
 ## Architecture
 
-![CoRef-DETR architecture](docs/architecture.png)
+![CoRef-DETR framework](docs/architecture.png)
 
-*Fig. 2 of the paper.* (a) The three stages and the output each one changes. (b) The DGC detector: the 576-pixel
-image is resampled to 384 pixels, all twelve encoder blocks attend globally, a C2f projector fuses four block outputs
-into the memory F, and the decoder and mask head work in the 576-pixel frame. Purple: the post-training components
-W (weight soup of the three seeds), P (proposal selection), and L (layer averaging); red: training-only losses.
-
-![CoRef-DETR refinement stages](docs/refinement_stages.png)
-
-*Fig. 3 of the paper.* (a) PBR: the refiner corrects the mask logits in 32 x 32 patches on mask boundaries, and Q
-rescores every detection. (b) CPC: at most three distinct masks per image, those with the highest raw score, are
-encoded by a frozen DINOv2-B and classified by a linear probe, and a rule fixed once per benchmark on validation data
-selects soft fusion or the disagreement gate.
+*Fig. 2 of the paper: the framework of CoRef-DETR.* (a) Overview: the three stages and the output each one changes.
+(b) The DGC detector: the 576-pixel image is resampled to 384 pixels, all twelve encoder blocks attend globally, a C2f
+projector fuses four block outputs into the memory F, and the decoder and mask head work in the 576-pixel frame.
+Purple: our post-training components W (weight soup of the three seeds), P (proposal selection), and L (layer
+averaging); red: training-only losses. (c) The boundary stage: the refiner of PBR corrects the mask logits in 32 x 32
+patches on mask boundaries, and Q rescores every detection. (d) The category stage: at most three distinct masks per
+image, those with the highest raw score, are encoded by a frozen DINOv2-B and classified by a linear probe, and a rule
+fixed once per benchmark on validation data selects soft fusion or the disagreement gate.
 
 ## Install
 
