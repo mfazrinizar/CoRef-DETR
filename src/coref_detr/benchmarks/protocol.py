@@ -3,7 +3,7 @@
 # Copyright (c) 2026 The CoRef-DETR Authors. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0 [see LICENSE for details]
 # ------------------------------------------------------------------------
-"""The shared latency protocol of the paper (Table 4, Fig. 1) and its instruments.
+"""The shared latency protocol of the paper (Table 6, Fig. 1) and its instruments.
 
 Every method is timed the same way, on one GPU, batch 1:
 
@@ -16,7 +16,7 @@ Every method is timed the same way, on one GPU, batch 1:
                 decoded image to the final masks (COCO run-length), scores and categories in host memory; total =
                 decode + method. The device is synchronised before and after each image; times are perf_counter's.
     statistics  median, mean and 90th percentile in ms (numpy; the percentile interpolates linearly)
-    clocks      unlocked for Table 4 (the T4 hosts refused clock locks); SM / memory clocks, throttle
+    clocks      unlocked for Table 6 (the T4 hosts refused clock locks); SM / memory clocks, throttle
                 reasons and temperature are polled with NVML during every pass, and a ResNet-50 anchor (random
                 weights, FP32 eager, batch 1, 224 px, 30 warm-up + 200 timed forwards) is timed once per session, so
                 that sessions can be compared. ``ClockLock`` locks the clocks where the host allows it.
@@ -89,33 +89,132 @@ class Clock:
         return t1
 
 
+class _PciInfo(ctypes.Structure):       # nvmlPciInfo_t (v3)
+    _fields_ = [("busIdLegacy", ctypes.c_char * 16), ("domain", ctypes.c_uint), ("bus", ctypes.c_uint),
+                ("device", ctypes.c_uint), ("pciDeviceId", ctypes.c_uint), ("pciSubSystemId", ctypes.c_uint),
+                ("busId", ctypes.c_char * 32)]
+
+
+_DEVICES: dict = {}                     # NVML index -> identity, read once per process (outside every timed window)
+
+
+def _pci_key(text):
+    """'00000000:00:04.0' / '0000:00:04.0' -> (domain, bus, device); None if unparsable."""
+    try:
+        dom, bus, rest = str(text).strip().split(":")
+        return int(dom, 16), int(bus, 16), int(rest.split(".")[0], 16)
+    except (ValueError, AttributeError):
+        return None
+
+
+def _nvml_device_info(nvml, dev, index: int) -> dict:
+    """The monitored board: name, device count, PCI bus id and enforced power limit (W)."""
+    if index in _DEVICES:
+        return _DEVICES[index]
+    info: dict = {"index": int(index)}
+    with contextlib.suppress(AttributeError, OSError):
+        buf = ctypes.create_string_buffer(96)
+        if nvml.nvmlDeviceGetName(dev, buf, ctypes.c_uint(96)) == 0:
+            info["name"] = buf.value.decode(errors="replace")
+    with contextlib.suppress(AttributeError, OSError):
+        n = ctypes.c_uint()
+        if nvml.nvmlDeviceGetCount_v2(ctypes.byref(n)) == 0:
+            info["count"] = int(n.value)
+    with contextlib.suppress(AttributeError, OSError):
+        pci = _PciInfo()
+        if nvml.nvmlDeviceGetPciInfo_v3(dev, ctypes.byref(pci)) == 0:
+            info["pci_bus_id"] = pci.busId.decode(errors="replace")
+    with contextlib.suppress(AttributeError, OSError):
+        lim = ctypes.c_uint()
+        if nvml.nvmlDeviceGetEnforcedPowerLimit(dev, ctypes.byref(lim)) == 0:
+            info["power_limit_w"] = lim.value / 1000.0
+    info["cuda_device_order"] = os.environ.get("CUDA_DEVICE_ORDER")
+    info["cuda_visible_devices"] = os.environ.get("CUDA_VISIBLE_DEVICES")
+    _DEVICES[index] = info
+    return info
+
+
+def _cuda0_pci_bus_id():
+    """CUDA device 0's PCI bus id through the driver API, only when torch has already initialised CUDA in this
+    process (never creates a GPU context itself)."""
+    torch = sys.modules.get("torch")
+    try:
+        if torch is not None and torch.cuda.is_initialized():
+            cu = ctypes.CDLL("libcuda.so.1")
+            d, buf = ctypes.c_int(), ctypes.create_string_buffer(64)
+            if cu.cuInit(0) == 0 and cu.cuDeviceGet(ctypes.byref(d), 0) == 0 and \
+                    cu.cuDeviceGetPCIBusId(buf, ctypes.c_int(64), d) == 0:
+                return buf.value.decode(errors="replace")
+    except Exception:                    # noqa: BLE001  (no driver or no torch: no check)
+        return None
+    return None
+
+
+def _trapz_energy(power, t0, t1):
+    """Joules from (perf_counter s, mW) samples over [t0, t1], the ends held at the first / last sample."""
+    if not power or t0 is None or t1 is None or t1 <= t0:
+        return None
+    pts = [(t0, power[0][1])] + [p for p in power if t0 <= p[0] <= t1] + [(t1, power[-1][1])]
+    return sum(0.5 * (pa + pb) * (tb - ta) for (ta, pa), (tb, pb) in zip(pts, pts[1:])) / 1000.0
+
+
 class ThrottleMonitor:
-    """NVML poller (context manager): SM and memory clocks, the throttle-reason mask and the temperature every
-    ``every`` seconds. Reasons other than idle and the application-clock setting count as throttling."""
+    """NVML poller (context manager): SM and memory clocks, the throttle-reason mask, the temperature and the board
+    power every ``every`` seconds. Reasons other than idle and the application-clock setting count as throttling.
+
+    It also measures the board energy over its window (Supplementary Table S22): NVML's total-energy counter
+    (nvmlDeviceGetTotalEnergyConsumption, mJ) is read on entry and on exit, so ``energy_j`` is the energy drawn while the
+    timed loop runs, and ``energy_j / n`` is the energy per image. The power samples give a trapezoidal cross-check
+    (``energy_trapz_j``) and the fallback where the counter is not supported. ``nvml_device`` names the monitored board
+    and checks that it is CUDA device 0 (set CUDA_DEVICE_ORDER=PCI_BUS_ID, as coref-detr-benchmark does, so that CUDA
+    and NVML count devices in the same order)."""
     REASONS = {0x4: "sw_power_cap", 0x8: "hw_slowdown", 0x10: "sync_boost", 0x20: "sw_thermal", 0x40: "hw_thermal",
                0x80: "hw_power_brake"}
 
     def __init__(self, index: int = 0, every: float = 0.05):
-        self.every, self.samples, self.ok = every, [], False
+        self.every, self.samples, self.ok, self.index = every, [], False, int(index)
+        self.power, self.device = [], {}
+        self._energy, self._energy_rc, self._window = [None, None], [None, None], [None, None]
         try:
-            self.nvml = ctypes.CDLL(ctypes.util.find_library("nvidia-ml") or "libnvidia-ml.so.1")
-            self.nvml.nvmlInit_v2()
-            self.dev = ctypes.c_void_p()
-            self.ok = self.nvml.nvmlDeviceGetHandleByIndex_v2(int(index), ctypes.byref(self.dev)) == 0
+            self.nvml, self.dev, self.ok = self._open(self.index)
         except (OSError, AttributeError):
             self.ok = False
+        if self.ok:
+            self.device = _nvml_device_info(self.nvml, self.dev, self.index)
+
+    @staticmethod
+    def _open(index: int):
+        nvml = ctypes.CDLL(ctypes.util.find_library("nvidia-ml") or "libnvidia-ml.so.1")
+        nvml.nvmlInit_v2()
+        dev = ctypes.c_void_p()
+        return nvml, dev, nvml.nvmlDeviceGetHandleByIndex_v2(int(index), ctypes.byref(dev)) == 0
+
+    def _read_energy(self):
+        """(mJ since the driver loaded, NVML return code); (None, None) when the symbol is missing."""
+        e = ctypes.c_ulonglong()
+        try:
+            rc = int(self.nvml.nvmlDeviceGetTotalEnergyConsumption(self.dev, ctypes.byref(e)))
+        except (AttributeError, OSError):
+            return None, None
+        return (int(e.value) if rc == 0 else None), rc
 
     def _poll(self):
-        r, sm, mem, temp = ctypes.c_ulonglong(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint()
+        r, sm, mem, temp, pw = ctypes.c_ulonglong(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint()
         while not self._stop.is_set():
             self.nvml.nvmlDeviceGetCurrentClocksThrottleReasons(self.dev, ctypes.byref(r))
             self.nvml.nvmlDeviceGetClockInfo(self.dev, 0, ctypes.byref(sm))
             self.nvml.nvmlDeviceGetClockInfo(self.dev, 2, ctypes.byref(mem))
             self.nvml.nvmlDeviceGetTemperature(self.dev, 0, ctypes.byref(temp))
+            with contextlib.suppress(AttributeError, OSError):
+                if self.nvml.nvmlDeviceGetPowerUsage(self.dev, ctypes.byref(pw)) == 0:
+                    self.power.append((time.perf_counter(), int(pw.value)))
             self.samples.append((int(r.value), int(sm.value), int(mem.value), int(temp.value)))
             time.sleep(self.every)
 
     def __enter__(self):
+        if self.ok:
+            self._energy[0], self._energy_rc[0] = self._read_energy()
+        self._window[0] = time.perf_counter()
         if self.ok:
             self._stop = threading.Event()
             self._t = threading.Thread(target=self._poll, daemon=True)
@@ -123,19 +222,47 @@ class ThrottleMonitor:
         return self
 
     def __exit__(self, *exc):
+        self._window[1] = time.perf_counter()
         if self.ok:
+            self._energy[1], self._energy_rc[1] = self._read_energy()
             self._stop.set()
             self._t.join()
 
+    def energy_summary(self) -> dict:
+        """Board energy over the window: the counter difference (``energy_j``) where NVML supports it, else the
+        trapezoid of the power samples; ``energy_used_j`` is the value to use, ``energy_source`` says which."""
+        t0, t1 = self._window
+        win = (t1 - t0) if t0 is not None and t1 is not None else None
+        e0, e1 = self._energy
+        ok = e0 is not None and e1 is not None and self._energy_rc == [0, 0] and e1 > e0 and bool(win and win > 0)
+        ej = (e1 - e0) / 1000.0 if ok else None
+        pw = [p[1] / 1000.0 for p in self.power]
+        tz = _trapz_energy(self.power, t0, t1)
+        dev = dict(self.device)
+        if dev:
+            c0 = _cuda0_pci_bus_id()
+            a, b = _pci_key(c0), _pci_key(dev.get("pci_bus_id"))
+            dev.update(cuda_device0_pci_bus_id=c0, same_board_as_cuda0=(a == b) if a and b else None)
+        return {"energy_api_ok": ok, "energy_j": ej, "window_s": win, "mean_power_w": (ej / win) if ok else None,
+                "power_samples": len(pw), "power_w_median": float(np.median(pw)) if pw else None,
+                "power_w_max": max(pw) if pw else None, "energy_trapz_j": tz,
+                "mean_power_trapz_w": (tz / win) if tz is not None and win else None,
+                "energy_counter_over_trapz": (ej / tz) if ok and tz else None,
+                "energy_source": "nvml_total_energy" if ok else ("power_trapz" if tz is not None else None),
+                "energy_used_j": ej if ok else tz, "energy_nvml_rc": list(self._energy_rc), "nvml_device": dev}
+
     def summary(self) -> dict:
+        if not self.ok:
+            return {"available": False}
         if not self.samples:
-            return {"available": self.ok}
+            return {"available": True, **self.energy_summary()}
         seen = sorted({name for m, _, _, _ in self.samples for bit, name in self.REASONS.items() if m & bit})
         sm = [s[1] for s in self.samples]
         return {"available": True, "samples": len(self.samples), "throttled": bool(seen), "reasons": seen,
                 "sm_clock_mhz": {"min": min(sm), "median": float(np.median(sm)), "max": max(sm)},
                 "mem_clock_mhz_median": float(np.median([s[2] for s in self.samples])),
-                "temp_c": {"min": min(s[3] for s in self.samples), "max": max(s[3] for s in self.samples)}}
+                "temp_c": {"min": min(s[3] for s in self.samples), "max": max(s[3] for s in self.samples)},
+                **self.energy_summary()}
 
 
 class _NoMonitor:
@@ -146,7 +273,7 @@ class _NoMonitor:
 class ClockLock:
     """Lock the GPU's SM and memory clocks to their maximum with nvidia-smi for the duration of the block (persistence
     mode, --lock-gpu-clocks, --lock-memory-clocks; reset on exit). Needs root; where the host refuses, nothing changes
-    and the refusal is recorded in ``log``. The T4 hosts of Table 4 refused, so its numbers are on unlocked clocks."""
+    and the refusal is recorded in ``log``. The T4 hosts of Table 6 refused, so its numbers are on unlocked clocks."""
 
     def __init__(self, index: int = 0, enabled: bool = True):
         self.index, self.enabled, self.log = str(index), enabled, {}
@@ -312,6 +439,8 @@ def time_images(step: Callable, paths: Sequence, *, warmup: int = WARMUP, n: int
         extra = sorted({k for r, _ in rows for k in r} - {"total", "decode", "method"})
         res["per_image_mean"] = {k: float(np.mean([r.get(k, 0.0) for r, _ in rows])) for k in extra}
         res["throttle"] = th.summary()
+        if res["throttle"].get("energy_used_j") is not None:          # Supplementary Table S22: J per timed image
+            res["energy_j_per_image"] = res["throttle"]["energy_used_j"] / len(rows)
         if mode == "profiled":
             keys = sorted({k for _, s in rows for k in s})
             res["stages"] = {k: summary([s.get(k, 0.0) for _, s in rows]) for k in keys}
@@ -320,7 +449,9 @@ def time_images(step: Callable, paths: Sequence, *, warmup: int = WARMUP, n: int
             m, tt = res["method"], res["total"]
             log(f"{mode}: method {m['median_ms']:.1f} / {m['mean_ms']:.1f} / {m['p90_ms']:.1f} ms, total "
                 f"{tt['median_ms']:.1f} / {tt['mean_ms']:.1f} / {tt['p90_ms']:.1f} ms (median / mean / p90, "
-                f"{len(rows)} images)")
+                f"{len(rows)} images)" + (f"; {res['energy_j_per_image']:.2f} J/image at "
+                                          f"{res['throttle']['energy_used_j'] / res['throttle']['window_s']:.1f} W"
+                                          if "energy_j_per_image" in res else ""))
     return out
 
 

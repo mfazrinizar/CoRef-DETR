@@ -5,14 +5,14 @@
 # ------------------------------------------------------------------------
 """coref-detr-benchmark: latency measurement as in the paper (docs/benchmark.md).
 
-The paper's latency protocol (Table 4, Fig. 1): one GPU (NVIDIA T4), batch 1, the images of a test split in
+The paper's latency protocol (Table 6, Fig. 1): one GPU (NVIDIA T4), batch 1, the images of a test split in
 annotation order; each file read once before timing; 10 warm-up images, then 200 images timed back to back; per image,
 the JPEG decode (PIL, shared by all methods) is timed apart and "method" runs from the upload of the decoded image to
 the final masks (COCO run-length), scores and categories in host memory; median, mean and 90th percentile; GPU clocks
 unlocked but monitored (NVML), and a ResNet-50 anchor per session.
 
 subcommands:
-  e2e        end-to-end latency of CoRef-DETR / CoRef-DETR-HR (TensorRT pipeline; Table 4 rows)
+  e2e        end-to-end latency of CoRef-DETR / CoRef-DETR-HR (TensorRT pipeline; Table 6 rows)
   trtexec    engine-only latency of a detector with the paper's trtexec commands (Supplementary Table S1)
   engine     engine-only latency of any TensorRT engine with CUDA events (single-artifact style)
   export     ONNX files of the pipeline engines, the single artifact, the refiner and the crop encoder
@@ -261,8 +261,8 @@ def parser() -> argparse.ArgumentParser:
     fmt = _Help
 
     p = sub.add_parser("e2e", formatter_class=fmt, help="end-to-end latency of CoRef-DETR / CoRef-DETR-HR",
-                       description="End-to-end latency under the paper's protocol. Table 4: --system coref --cpc "
-                                   "--precision fp32 | fp16 [--pbr cheap [--encoder dinov2-s --probe P]]; "
+                       description="End-to-end latency under the paper's protocol. Table 6: --system coref --cpc "
+                                   "--precision fp32 | fp16 [--pbr budgeted [--encoder dinov2-s --probe P]]; "
                                    "--system coref_hr --cpc --precision fp32 | fp16; each list with its own model "
                                    "(uiis10k test list: --protocol uiis10k; usis16k: --protocol usis16k).")
     _common(p)
@@ -274,8 +274,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--precision", choices=("fp32", "fp16"), default="fp32",
                    help="detector engines: fp32 = the accuracy reported in the paper; refiner and crop encoder are "
                         "FP16 engines")
-    p.add_argument("--pbr", choices=("full", "cheap"), default="full",
-                   help="PBR selection: full (score >= 0.02, <= 64 patches per mask) or cheap (>= 0.10, <= 32)")
+    p.add_argument("--pbr", choices=("full", "budgeted", "cheap"), default="full",
+                   help="PBR selection: full (score >= 0.02, <= 64 patches per mask) or budgeted (>= 0.10, <= 32; 'cheap' is the same)")
     p.add_argument("--backend", choices=("tensorrt", "torch"), default="tensorrt",
                    help="TensorRT engines (the paper's) or the PyTorch networks")
     p.add_argument("--kernels", choices=("triton", "torch"),
@@ -294,7 +294,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--verify-split", help="split for --verify (default: the timed list)")
     p.add_argument("--anchor", action=argparse.BooleanOptionalAction, default=True, help="time the ResNet-50 anchor")
     p.add_argument("--lock-clocks", action="store_true", help="try to lock the GPU clocks (root; the T4 hosts of "
-                                                              "Table 4 refused)")
+                                                              "Table 6 refused)")
     p.add_argument("--predictions", help="also write COCO results of the whole split with this pipeline")
     p.add_argument("--eval", action="store_true", help="score --predictions (mask AP)")
     p.add_argument("--out", help="result JSON")
@@ -373,6 +373,7 @@ def main(argv=None) -> int:
     import os
     for v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         os.environ.setdefault(v, "4")                                 # four CPU threads, set before torch loads
+    os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")          # CUDA device 0 = NVML index 0 (energy, clocks)
     from .engines import MissingDependency
     a = parser().parse_args(argv)
     warnings.filterwarnings("ignore", message="The given NumPy array is not writable")

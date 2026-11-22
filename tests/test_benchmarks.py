@@ -110,6 +110,69 @@ def test_monitors_and_anchor_without_gpu(monkeypatch):
     assert r["n"] == 2 and r["median_ms"] > 0
 
 
+class _FakeNVML:
+    """A board whose energy counter reads 1,000 mJ at the start of a pass and 3,000 mJ at its end, at 50 W."""
+
+    def __init__(self):
+        self.counter = [1_000, 3_000]
+
+    def nvmlDeviceGetTotalEnergyConsumption(self, dev, ref):
+        ref._obj.value = self.counter.pop(0)
+        return 0
+
+    def nvmlDeviceGetPowerUsage(self, dev, ref):
+        ref._obj.value = 50_000
+        return 0
+
+    def nvmlDeviceGetCurrentClocksThrottleReasons(self, dev, ref):
+        ref._obj.value = 0x4
+        return 0
+
+    def nvmlDeviceGetClockInfo(self, dev, kind, ref):
+        ref._obj.value = 1_200 if kind == 0 else 5_000
+        return 0
+
+    def nvmlDeviceGetTemperature(self, dev, kind, ref):
+        ref._obj.value = 60
+        return 0
+
+    def nvmlDeviceGetName(self, dev, buf, size):
+        buf.value = b"Tesla T4"
+        return 0
+
+    def nvmlDeviceGetEnforcedPowerLimit(self, dev, ref):
+        ref._obj.value = 70_000
+        return 0
+
+
+class _FakeMonitor(P.ThrottleMonitor):
+    @staticmethod
+    def _open(index):
+        return _FakeNVML(), None, True
+
+
+def test_energy_over_the_timed_pass(tmp_path, monkeypatch):
+    monkeypatch.setattr(P, "_DEVICES", {})
+    th = _FakeMonitor(index=0, every=0.01)
+    with th:
+        time.sleep(0.05)
+    s = th.summary()
+    assert s["energy_api_ok"] and s["energy_source"] == "nvml_total_energy" and s["energy_j"] == pytest.approx(2.0)
+    assert s["energy_used_j"] == s["energy_j"] and s["mean_power_w"] == pytest.approx(2.0 / s["window_s"])
+    assert s["power_w_median"] == 50.0 and s["energy_trapz_j"] == pytest.approx(50.0 * s["window_s"])
+    assert s["nvml_device"]["name"] == "Tesla T4" and s["nvml_device"]["power_limit_w"] == 70.0
+    assert s["reasons"] == ["sw_power_cap"] and s["energy_nvml_rc"] == [0, 0]
+    monkeypatch.setattr(P, "ThrottleMonitor", _FakeMonitor)                  # J per image in the protocol's pass
+    paths = [tmp_path / f"{i}.bin" for i in range(5)]
+    for p in paths:
+        p.write_bytes(b"x")
+    lines = []
+    out = P.time_images(lambda path, clock: {"decode_s": 0.0}, paths, warmup=1, n=4, synchronize=lambda: None,
+                        log=lines.append)
+    assert out["passes"]["back_to_back"]["energy_j_per_image"] == pytest.approx(0.5)
+    assert "0.50 J/image" in lines[0]
+
+
 # ------------------------------------------------------------------------------------------------------- engines
 def test_trtexec_commands_are_the_papers():
     build, bench = trtexec_commands("m.onnx", "m.engine", "t.json")

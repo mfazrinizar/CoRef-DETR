@@ -3,7 +3,7 @@
 # Copyright (c) 2026 The CoRef-DETR Authors. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0 [see LICENSE for details]
 # ------------------------------------------------------------------------
-"""CoRef-DETR / CoRef-DETR-HR end to end as the paper timed it: the real-time pipeline of Table 4 and Fig. 1.
+"""CoRef-DETR / CoRef-DETR-HR end to end as the paper timed it: the real-time pipeline of Table 6 and Fig. 1.
 
 Per image (batch 1):
 
@@ -15,7 +15,7 @@ Per image (batch 1):
     select      the 50 highest query-category scores above 0.001; detections that share a query and a refinement
                 decision share a mask, so each distinct (query, refined) mask is processed once
     masks       kernels.window_masks: windowed upsample, PBR for detections with score >= 0.02 (at most 64 patches per
-                mask; the cheap setting: >= 0.10, at most 32) through the refiner engine (FP16), Q, run-length output;
+                mask; the budgeted setting: >= 0.10, at most 32) through the refiner engine (FP16), Q, run-length output;
                 or the reference path (post_training/pbr.py, quality.py on full-resolution logits)
     CPC         the three highest-scoring distinct masks: Pillow-exact crops on the GPU, the crop encoder (DINOv2-B or
                 DINOv2-S, FP16 engine at batch 3), the probe, and the regime's update (post_training/cpc.py)
@@ -23,7 +23,7 @@ Per image (batch 1):
 
 The pipeline returns the same detections as ``coref_detr.inference.Predictor`` up to precision: the masks, Q and the
 CPC update are computed exactly as there (Q's sums in another order); TensorRT engines change the network outputs by
-their arithmetic (FP32 engines by rounding; FP16 by up to the AP differences of Table 4). See docs/benchmark.md.
+their arithmetic (FP32 engines by rounding; FP16 by up to the AP differences of Table 6). See docs/benchmark.md.
 """
 from __future__ import annotations
 
@@ -49,7 +49,8 @@ from .export import RefinerCore, select_proposals
 from .postprocess import (first_occurrence_ids, mask_transitions, rle_compressed, support_boxes, windows_host)
 from .protocol import Clock, read_rgb
 
-PBR_SETTINGS = {"full": (PBR.SCORE_MIN, PBR.MAX_PATCHES), "cheap": (0.10, 32)}   # (score threshold, patches per mask)
+PBR_SETTINGS = {"full": (PBR.SCORE_MIN, PBR.MAX_PATCHES), "budgeted": (0.10, 32),  # (score threshold, patches per mask)
+                "cheap": (0.10, 32)}                                               # "cheap": the same as "budgeted"
 DINOV2_SMALL_URL = ("https://huggingface.co/facebook/dinov2-small/resolve/"
                     "ed25f3a31f01632728cabb09d1542f84ab7b0056/model.safetensors")
 ENCODERS = ("dinov2-b", "dinov2-s")
@@ -118,7 +119,7 @@ class EncoderEngine:
 
 @contextlib.contextmanager
 def _patch_limit(max_patches: int):
-    """post_training/pbr.refine with another per-mask patch limit (the cheap setting), for the reference path."""
+    """post_training/pbr.refine with another per-mask patch limit (the budgeted setting), for the reference path."""
     held = PBR.MAX_PATCHES
     PBR.MAX_PATCHES = int(max_patches)
     try:
@@ -142,7 +143,7 @@ class RealTimePipeline:
     the Predictor does). backend: "tensorrt" (engines built into ``workdir`` on first use) or "torch". precision: the
     detector engines' precision, "fp32" (the accuracy reported in the paper) or "fp16"; the refiner and crop-encoder
     engines are FP16.
-    pbr: "full" or "cheap". encoder: "dinov2-b" or "dinov2-s". kernels: "triton" (the paper's GPU kernels; default on
+    pbr: "full" or "budgeted" ("cheap" is the same). encoder: "dinov2-b" or "dinov2-s". kernels: "triton" (the paper's GPU kernels; default on
     CUDA when Triton is installed) or "torch" (the reference path; default otherwise)."""
 
     def __init__(self, detector, refiner, probe=None, *, protocol: str | None = None, regime: str | None = None,
