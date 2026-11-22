@@ -21,14 +21,17 @@ CoRef-DETR-HR uses the same stages on a detector that reads the full 576-pixel i
 
 ![CoRef-DETR framework](docs/architecture.png)
 
-*Fig. 2 of the paper: the framework of CoRef-DETR.* (a) Overview: the three stages and the output each one changes.
-(b) The DGC detector: the 576-pixel image is resampled to 384 pixels, all twelve encoder blocks attend globally, a C2f
-projector fuses four block outputs into the memory F, and the decoder and mask head work in the 576-pixel frame.
-Purple: our post-training components W (weight soup of the three seeds), P (proposal selection), and L (layer
-averaging); red: training-only losses. (c) The boundary stage: the refiner of PBR corrects the mask logits in 32 x 32
-patches on mask boundaries, and Q rescores every detection. (d) The category stage: at most three distinct masks per
-image, those with the highest raw score, are encoded by a frozen DINOv2-B and classified by a linear probe, and a rule
-fixed once per benchmark on validation data selects soft fusion or the disagreement gate.
+*Fig. 2 of the paper: the framework of CoRef-DETR.* (a) Overview: the three stages and the output each changes (every
+thumbnail shows the same masks, and orange outlines mark the masks that CPC reads). (b) The DGC detector: the
+576-pixel image is resampled to 384 pixels (AA: antialiased), all twelve encoder blocks attend globally, a C2f
+projector fuses four block outputs into the memory F, 100 selected proposals give the reference boxes of learned
+content queries, and the decoder and mask head work in the 576-pixel frame. Purple: the post-training components
+that act on the detector, W (weight soup of the three seed models), P (proposal selection), and L (layer averaging);
+C: concatenation; red: training-only losses. (c) The boundary stage: the refiner of PBR corrects the mask logits in
+32 x 32 patches on mask boundaries, averaged where patches overlap, and Q rescores every detection. (d) The category
+stage: at most three distinct masks per image, those with the highest raw score, are encoded by a frozen DINOv2-B
+and classified by a linear probe, and a rule evaluated once per protocol on validation objects selects soft fusion
+or the disagreement gate.
 
 ## Install
 
@@ -145,12 +148,13 @@ back to back, from the upload of the decoded image to the final masks, scores an
 CoRef-DETR runs as a TensorRT pipeline: two detector engines around proposal selection, GPU kernels for PBR, Q and the
 mask output, and engines for the refiner and the crop encoder. `coref-detr-benchmark` repeats these measurements. It
 needs a CUDA GPU, TensorRT 10 (the paper used 10.16.1.11) and, for the engine-only numbers, `trtexec`.
-[docs/benchmark.md](docs/benchmark.md) gives the full methodology and the commands for every row of Table 4.
+[docs/benchmark.md](docs/benchmark.md) gives the full methodology and the commands for every row of Table 6. Each
+pass also records the GPU board energy per image (Supplementary Table S22).
 
 ```bash
 pip install -e ".[benchmark]"
 
-# end to end: CoRef-DETR + CPC with FP16 detector engines on the first 210 UIIS10K test images (Table 4)
+# end to end: CoRef-DETR + CPC with FP16 detector engines on the first 210 UIIS10K test images (Table 6)
 coref-detr-benchmark e2e --system coref --protocol uiis10k --cpc --precision fp16 --split data/uiis10k/test \
     --out runs/latency_coref_uiis10k_fp16.json
 
@@ -205,12 +209,13 @@ regimes; `--regime` overrides them.
 
 ## Retrained competing methods
 
-Where the authors released no model for a protocol, the paper retrained the competing method with the authors' code
-and configurations, one seed each. Those checkpoints are in the method's folder. Run them with the authors'
+The paper retrains each competing method with the authors' code and configurations, with seeds 17, 29 and 43, on all
+five protocols and on held-out UIIS (Supplementary Table S14). Where the authors released no model for a protocol,
+Table 3 of the paper shows the seed-17 retraining; those checkpoints are in the method's folder. Run them with the authors'
 repositories: [WaterMask R-CNN](https://github.com/LiamLian0727/WaterMask),
 [Clarity-Former](https://github.com/FruitChr/Clarity-Former), and [DiveSeg](https://github.com/ettof/Diveseg).
 
-| folder | files | protocols retrained | protocols with the authors' released model |
+| folder | files | seed-17 checkpoints in this folder (Table 3) | protocols with the authors' released model |
 |---|---|---|---|
 | `WaterMask/` | `watermask_r101_<protocol>.pth`: R101, 2× schedule (MMDetection format) | uiis10k, usis10k, usis10k_multi, usis16k | uiis |
 | `Clarity-Former/` | `clarity-former_swin-s_<protocol>.pth`: Swin-S, 90k iterations (Detectron2 format) | uiis, uiis10k, usis10k, usis10k_multi | usis16k |

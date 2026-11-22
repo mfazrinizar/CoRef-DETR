@@ -1,6 +1,6 @@
 # Latency benchmark
 
-This document describes how the paper measured latency (Table 4, Fig. 1, and parts (b) and (c) of Supplementary
+This document describes how the paper measured latency (Table 6, Fig. 1, and parts (b) and (c) of Supplementary
 Table S1) and how to repeat the measurements with `coref-detr-benchmark` (package `coref_detr.benchmarks`).
 
 ```bash
@@ -14,7 +14,7 @@ coref-detr-benchmark --help           # the protocol in brief and the subcommand
 - [4. Agreement with the PyTorch predictor](#4-agreement-with-the-pytorch-predictor)
 - [5. Engine-only latency](#5-engine-only-latency)
 - [6. How the competing methods were timed](#6-how-the-competing-methods-were-timed)
-- [7. Reproducing Table 4](#7-reproducing-table-4)
+- [7. Reproducing Table 6](#7-reproducing-table-6)
 - [8. Output files](#8-output-files)
 - [9. Repeating the measurements](#9-repeating-the-measurements)
 
@@ -45,7 +45,7 @@ onnx, Python, CPU, power limit and clock ceilings.
 
 ## 2. The shared latency protocol
 
-Every method in Table 4, CoRef-DETR and the competing methods alike, was timed the same way.
+Every method in Table 6, CoRef-DETR and the competing methods alike, was timed the same way.
 
 **Images.**
 - The test split of a protocol, in the order of its annotation file (`_annotations.coco.json`).
@@ -76,7 +76,7 @@ Every method in Table 4, CoRef-DETR and the competing methods alike, was timed t
 - Turning the run-length transitions into COCO's compressed RLE strings and writing results files.
 
 **Statistics.** Median, mean and 90th percentile (`numpy.quantile`, linear interpolation) of method, decode and
-total, in ms. Table 4 reports the median and the p90 of method; Supplementary Table S1 (c) reports median, mean and
+total, in ms. Table 6 reports the median and the p90 of method; Supplementary Table S1 (c) reports median, mean and
 p90 of method and of total.
 
 **Clocks and comparability.**
@@ -84,12 +84,27 @@ p90 of method and of total.
 - During every pass, NVML is polled every 50 ms for the SM and memory clocks, the throttle reasons and the
   temperature (`protocol.ThrottleMonitor`).
 - Back to back, the T4 runs at its 70 W power cap (throttle reason `sw_power_cap`); the median SM clock of the timed
-  passes behind Table 4 was 810 to 1,455 MHz, depending on the method. Faster pipelines run at higher clocks.
+  passes behind Table 6 was 810 to 1,455 MHz, depending on the method. Faster pipelines run at higher clocks.
 - Every session also times a ResNet-50 anchor: random weights, FP32 eager, batch 1, 224 px, cuDNN autotuning off, 30
-  warm-up and 200 timed forwards. Its median was 6.4 to 7.2 ms in the sessions of Table 4.
+  warm-up and 200 timed forwards. Its median was 6.4 to 7.2 ms in the sessions of Table 6.
 - The methods ran in separate T4 sessions of the same cloud (CoRef-DETR's operating points of one protocol in one
   session), on the same image lists; the anchor makes the sessions comparable.
 - `--lock-clocks` locks the clocks to their maximum where the host allows it (root), and records whether it worked.
+
+**Energy per image (Supplementary Table S22).**
+- The same monitor reads the board's NVML total-energy counter (`nvmlDeviceGetTotalEnergyConsumption`) when a pass
+  starts and when it ends, and the board power (`nvmlDeviceGetPowerUsage`) at every 50 ms poll.
+- `energy_j` is the counter difference over the pass. `energy_j_per_image` divides it by the number of timed images
+  (200), so it includes the JPEG decode. `mean_power_w` is `energy_j` / `window_s`.
+- `energy_trapz_j` integrates the power samples over the same window. In the sessions of Supplementary Table S22 the
+  counter was within 5 % of it. Where a driver does not expose the counter, `energy_used_j` takes the trapezoid and
+  `energy_source` says so.
+- `nvml_device` records the board's name, PCI bus id and enforced power limit, and whether it is CUDA device 0.
+  `coref-detr-benchmark` sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` (unless it is already set), so that CUDA and NVML
+  number the GPUs alike on hosts with several GPUs.
+- Supplementary Table S22 uses the back-to-back pass. CoRef-DETR + CPC with FP16 detector engines (the FP16 row of
+  Table 6) uses 2.66 J per image on the UIIS10K list and 3.17 J on the USIS16K list, at 64.7 and 57.1 W mean board
+  power. The competing methods were measured with the same readings around their own back-to-back passes (Section 6).
   Numbers measured with locked clocks are not comparable with the paper's.
 
 **Environment of the runner.** cuDNN autotuning (`torch.backends.cudnn.benchmark`) on; `OMP_NUM_THREADS`,
@@ -97,7 +112,7 @@ p90 of method and of total.
 
 ## 3. What runs inside "method" for CoRef-DETR
 
-`pipeline.RealTimePipeline` runs the pipeline of Table 4. Per image:
+`pipeline.RealTimePipeline` runs the pipeline of Table 6. Per image:
 
 | stage | what it computes |
 |---|---|
@@ -133,17 +148,17 @@ p90 of method and of total.
 - **The DGC front** (antialiased bilinear 576 -> 384 px) has no opset-17 equivalent. Engine A holds it as its exact
   separable resampling matrix, which differs from PyTorch's antialiased resize by float rounding only.
 
-**Operating points of Table 4.**
+**Operating points of Table 6.**
 
 | row | detector engines | PBR selection | crop encoder |
 |---|---|---|---|
 | FP32 | FP32 | score >= 0.02, at most 64 patches per mask (the model evaluated in the paper) | DINOv2-B |
 | FP16 | FP16 | as FP32 | DINOv2-B |
-| + cheap PBR | FP16 | score >= 0.10, at most 32 patches per mask | DINOv2-B |
-| + cheap PBR + DINOv2-S | FP16 | cheap | DINOv2-S, with a probe fitted on its features |
+| + budgeted PBR | FP16 | score >= 0.10, at most 32 patches per mask | DINOv2-B |
+| + budgeted PBR + DINOv2-S | FP16 | budgeted | DINOv2-S, with a probe fitted on its features |
 
 The refiner and the crop encoder run as FP16 engines in every row. The faster rows change the system: their AP in
-Table 4 is their own test AP, obtained with the same pipeline (`--predictions --eval`).
+Table 6 is their own test AP, obtained with the same pipeline (`--predictions --eval`).
 
 ## 4. Agreement with the PyTorch predictor
 
@@ -156,7 +171,7 @@ The pipeline returns the detections of `coref_detr.inference.Predictor`, up to t
   - the same pixel-identity groups and CPC records;
   - Q within about 2e-7. Q's sums and the overlap average run in another order.
 
-  On 12 validation images per row of Table 4, this gave 600 of 600 bit-identical masks and scores within 2.4e-7.
+  On 12 validation images per row of Table 6, this gave 600 of 600 bit-identical masks and scores within 2.4e-7.
   `--verify N` repeats the check on your GPU, and the tests repeat it on the CPU.
 - **The PyTorch backend gives the predictor's records.** `--backend torch --kernels torch` returns, on the CPU, the
   predictor's records exactly; Full scores differ by the rounding of one float32 product.
@@ -167,7 +182,7 @@ The pipeline returns the detections of `coref_detr.inference.Predictor`, up to t
   - On the five test splits, the FP32 pipeline's mask AP is within 0.01 (Full) and 0.04 (CPC) of the paper's tables,
     except CPC on UIIS (+0.31), whose disagreement gate is numerically fragile.
   - FP16 engines change P's selection on most images. Their AP differs from the paper's tables by up to 0.14
-    (Table 4 lists each row's own AP).
+    (Table 6 lists each row's own AP).
 - **Two details differ by design.**
   - On the GPU, the division by 255 is a multiplication by its float32 reciprocal (PyTorch's arithmetic for a scalar
     divisor), so the detector input differs from the predictor's CPU conversion by at most one unit in the last
@@ -262,7 +277,7 @@ file to the same end point (masks, scores and categories in host memory; COCO en
 
 These ran with the same lists, warm-up and statistics.
 
-## 7. Reproducing Table 4
+## 7. Reproducing Table 6
 
 Each list runs the model of its own protocol. The released weights are in `weights/` (see the README); the commands
 use the default `--weights-dir weights`. The first run of each configuration exports the ONNX files and builds the
@@ -276,13 +291,13 @@ L=data/uiis10k/test; P=uiis10k                 # the UIIS10K list; for USIS16K: 
 coref-detr-benchmark e2e --system coref --protocol $P --cpc --precision fp32 --split $L --out runs/coref_${P}_fp32.json
 # FP16 detector engines
 coref-detr-benchmark e2e --system coref --protocol $P --cpc --precision fp16 --split $L --out runs/coref_${P}_fp16.json
-# + cheap PBR
-coref-detr-benchmark e2e --system coref --protocol $P --cpc --precision fp16 --pbr cheap --split $L \
-    --out runs/coref_${P}_cheap.json
-# + cheap PBR + DINOv2-S (fit the probe once; the regime stays the paper's for the protocol)
+# + budgeted PBR
+coref-detr-benchmark e2e --system coref --protocol $P --cpc --precision fp16 --pbr budgeted --split $L \
+    --out runs/coref_${P}_budgeted.json
+# + budgeted PBR + DINOv2-S (fit the probe once; the regime stays the paper's for the protocol)
 coref-detr-benchmark fit-probe --encoder dinov2-s --data data/$P --out weights/CPC/cpc_${P}_probe_dinov2-s.npz
-coref-detr-benchmark e2e --system coref --protocol $P --cpc --precision fp16 --pbr cheap --encoder dinov2-s \
-    --split $L --out runs/coref_${P}_cheap_s.json
+coref-detr-benchmark e2e --system coref --protocol $P --cpc --precision fp16 --pbr budgeted --encoder dinov2-s \
+    --split $L --out runs/coref_${P}_budgeted_s.json
 # CoRef-DETR-HR, FP32 and FP16
 coref-detr-benchmark e2e --system coref_hr --protocol $P --cpc --precision fp32 --split $L --out runs/hr_${P}_fp32.json
 coref-detr-benchmark e2e --system coref_hr --protocol $P --cpc --precision fp16 --split $L --out runs/hr_${P}_fp16.json
@@ -292,22 +307,22 @@ coref-detr-benchmark e2e --system coref_hr --protocol $P --cpc --precision fp16 
 - **Checks and extras.**
   - `--verify 12` first checks the GPU kernels against the reference path on 12 images.
   - `--passes back_to_back,buffered,profiled` adds the buffered pass and the stage breakdown.
-  - `--predictions preds.json --eval` adds the operating point's mask AP on the whole split (Table 4's AP column).
+  - `--predictions preds.json --eval` adds the operating point's mask AP on the whole split (Table 6's AP column).
 - **USIS10K-A** (`--protocol usis10k`, one category) has no CPC; drop `--cpc`.
-- **Table 4 values** (T4, ms, median / p90 of method):
+- **Table 6 values** (T4, ms, median / p90 of method):
 
 | row | UIIS10K list | USIS16K list |
 |---|---|---|
 | CoRef-DETR (FP32) | 66.3 / 77.7 | 52.4 / 65.5 |
 | CoRef-DETR (FP16) | 37.4 / 49.7 | 25.7 / 39.8 |
-| + cheap PBR | 28.1 / 36.0 | 24.9 / 46.0 |
-| + cheap PBR + DINOv2-S | 22.4 / 31.1 | 18.1 / 32.3 |
+| + budgeted PBR | 28.1 / 36.0 | 24.9 / 46.0 |
+| + budgeted PBR + DINOv2-S | 22.4 / 31.1 | 18.1 / 32.3 |
 | CoRef-DETR-HR (FP32) | 99.1 / 113.0 | 90.0 / 102.8 |
 | CoRef-DETR-HR (FP16) | 45.3 / 57.9 | 32.9 / 47.4 |
 
 The shared JPEG decode took 2.6 to 4.0 ms (UIIS10K list) and 6.4 to 10.2 ms (USIS16K list) at the median.
 Absolute latency on unlocked clocks varies between T4 sessions by up to about 12 % (Section 9); compare the ResNet-50
-anchor of your session (6.4 to 7.2 ms in the sessions of Table 4).
+anchor of your session (6.4 to 7.2 ms in the sessions of Table 6).
 
 Parameter counts are in each result file. GFLOPs are not computed by this package.
 
@@ -320,7 +335,7 @@ Parameter counts are in each result file. GFLOPs are not computed by this packag
 | `pipeline` | the files, system, backend, precision, PBR setting, CPC regime and encoder, kernels, engine files, parameters (M) |
 | `builds` | TensorRT builds done by this run (time, size, TensorRT version) |
 | `environment` | `coref-detr-benchmark env` |
-| `latency` | `warmup`, `n`, `images` (the timed file names), `files_prewarmed`, and per pass `method` / `decode` / `total` (`median_ms`, `mean_ms`, `p90_ms`, `n`), `per_image_mean` (detections, PBR patches, megapixels, window megapixels), `throttle` (NVML: SM-clock range, throttle reasons, temperature), and `stages` for the profiled pass |
+| `latency` | `warmup`, `n`, `images` (the timed file names), `files_prewarmed`, and per pass `method` / `decode` / `total` (`median_ms`, `mean_ms`, `p90_ms`, `n`), `per_image_mean` (detections, PBR patches, megapixels, window megapixels), `throttle` (NVML: SM-clock range, throttle reasons, temperature, board power and energy over the pass, the monitored board), `energy_j_per_image`, and `stages` for the profiled pass |
 | `anchor_resnet50_fp32` | the session anchor |
 | `clock_lock` | whether clocks were locked |
 | `verify`, `ap` | with `--verify` and `--eval` |
@@ -329,9 +344,9 @@ Parameter counts are in each result file. GFLOPs are not computed by this packag
 
 **In another T4 session.** The commands of Section 7, with `--verify 12` and `--eval`, run in another cloud T4 session
 (driver 580.178.04, TensorRT 10.16.1.11, PyTorch 2.11.0, unlocked clocks), gave the following method latency (median /
-p90, ms) and mask AP of the operating point on the whole test split, next to Table 4:
+p90, ms) and mask AP of the operating point on the whole test split, next to Table 6:
 
-| row | list | method | Table 4 | AP | Table 4 |
+| row | list | method | Table 6 | AP | Table 6 |
 |---|---|---|---|---|---|
 | CoRef-DETR (FP32) | UIIS10K | 70.3 / 85.9 | 66.3 / 77.7 | 49.90 | 49.91 |
 | CoRef-DETR (FP16) | UIIS10K | 33.6 / 44.7 | 37.4 / 49.7 | 49.84 | 49.84 |
@@ -344,12 +359,12 @@ p90, ms) and mask AP of the operating point on the whole test split, next to Tab
 - AP agrees within 0.015. The engines are built on the GPU at hand, and TensorRT's choice of kernels changes their
   rounding. On USIS16K, the twelve statistics of `--eval`, size strata included, equal those of the evaluation behind
   the paper's tables on the same predictions.
-- The method latency differs from Table 4 by -12 % to +11 %, mostly with the SM clock, which the T4's 70 W power cap
+- The method latency differs from Table 6 by -12 % to +11 %, mostly with the SM clock, which the T4's 70 W power cap
   lowers under load (the result files record it under `throttle`). The FP32 rows ran at a median of 780 and 915 MHz in
-  this session, against 990 and 1,095 MHz in the sessions of Table 4; the UIIS10K FP16 rows ran at 1,080 MHz, against
+  this session, against 990 and 1,095 MHz in the sessions of Table 6; the UIIS10K FP16 rows ran at 1,080 MHz, against
   1,020 and 975 MHz.
 - JPEG decoding, which runs on the CPU outside "method", took 2.8 to 3.2 ms per UIIS10K image in most runs and
-  10.5 ms in one (2.6 to 4.0 ms in the sessions of Table 4).
+  10.5 ms in one (2.6 to 4.0 ms in the sessions of Table 6).
 
 The DINOv2-S probe of the fastest operating point is not among the released weights; `fit-probe` fits it on the
 training split (Section 7).
