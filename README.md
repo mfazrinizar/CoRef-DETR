@@ -51,7 +51,7 @@ src/coref_detr/
 ├── post_training/          the post-training components of the paper
 │   ├── soup.py             W    weight soup of the three seeds
 │   ├── proposals.py        P    diverse encoder-proposal selection (inside the detector, eval mode)
-│   ├── layer_average.py    L    class posteriors averaged over the last two decoder layers
+│   ├── layer_average.py    L    category posteriors averaged over the last two decoder layers
 │   ├── pbr.py              PBR  boundary refiner, and fitting it
 │   ├── quality.py          Q    mask-quality score on the refined logits
 │   └── cpc.py              CPC  crop-probe category refinement, its probe, and the activation rule
@@ -79,7 +79,7 @@ data/<protocol>/{train,valid,test}/_annotations.coco.json + images
 | `uiis` | UIIS ([Lian et al., ICCV 2023](https://doi.org/10.1109/ICCV51070.2023.00126)) | 7 | 691 |
 | `uiis10k` | UIIS10K ([Li et al., 2025](https://arxiv.org/abs/2505.15581)) | 10 | 2,010 |
 | `usis10k` | USIS10K, class-agnostic ([Lian et al., ICML 2024](https://arxiv.org/abs/2406.06039)) | 1 | 1,596 |
-| `usis10k_multi` | USIS10K, seven-class | 7 | 1,596 |
+| `usis10k_multi` | USIS10K, seven-category | 7 | 1,596 |
 | `usis16k` | USIS16K ([Hong et al., 2025](https://arxiv.org/abs/2506.19472)), released split (11,242 / 1,539 / 3,370 images) | 158 | 3,370 |
 
 UIIS has no validation partition separate from its test partition, so its `valid` and `test` folders hold the same 691

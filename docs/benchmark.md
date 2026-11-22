@@ -118,8 +118,8 @@ p90 of method and of total.
 |---|---|
 | upload | the uint8 image to the GPU |
 | preprocess | / 255, resize to the model frame (576 px, antialiased bilinear), ImageNet normalisation |
-| detector | TensorRT **engine A** (image -> projector feature and the inputs of P), then **P** in PyTorch on the GPU, then **engine B** (P's indices -> class logits of the last two decoder layers and the last layer's mask logits) |
-| L | the class posteriors of the last two decoder layers averaged (`post_training/layer_average.py`) |
+| detector | TensorRT **engine A** (image -> projector feature and the inputs of P), then **P** in PyTorch on the GPU, then **engine B** (P's indices -> category logits of the last two decoder layers and the last layer's mask logits) |
+| L | the category posteriors of the last two decoder layers averaged (`post_training/layer_average.py`) |
 | select | the 50 highest query-category scores above 0.001. Detections that share a query and a refinement decision share a mask, so each distinct (query, refined) mask is processed once |
 | masks | GPU kernels (Triton) working inside each mask's window (the box of its positive low-resolution pixels mapped to full resolution, grown by 32 px): bilinear upsample, PBR's boundary cells, patch gathering, the refiner **engine** on every patch of the image at once, the overlap average |
 | Q | one fused pass over the whole image per mask: final logits, Q's sums, mask bits, bounding box, pixel-identity hash |
@@ -144,7 +144,7 @@ p90 of method and of total.
   The detector is therefore split where P sits; P itself is the released selection
   (`post_training/proposals.py`) on engine A's outputs. Engine B recomputes the encoder-output layers before the
   selection, as the single forward does; only the indices come from P.
-- **L** needs the class logits of two decoder layers; engine B outputs both.
+- **L** needs the category logits of two decoder layers; engine B outputs both.
 - **The DGC front** (antialiased bilinear 576 -> 384 px) has no opset-17 equivalent. Engine A holds it as its exact
   separable resampling matrix, which differs from PyTorch's antialiased resize by float rounding only.
 
@@ -194,7 +194,7 @@ The pipeline returns the detections of `coref_detr.inference.Predictor`, up to t
 **trtexec (the paper's detector latencies: 5.67 / 8.36 / 14.06 ms).** The single artifact is the detector with
 RF-DETR's export semantics:
 - native top-k proposals (P off);
-- the last decoder layer's boxes, class logits and masks (`dets`, `labels`, `masks`);
+- the last decoder layer's boxes, category logits and masks (`dets`, `labels`, `masks`);
 - fixed 1 x 3 x 576 x 576 input (384 for the baseline detector).
 
 The DGC front is exported as its matrix. The FP16 engine is built and timed with:
