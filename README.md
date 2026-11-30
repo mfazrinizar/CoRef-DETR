@@ -1,7 +1,5 @@
 # CoRef-DETR
 
-> **For peer review only.** This repository is private. It is shared through this link only with the reviewers of the submitted manuscript, for the purpose of the review. Please do not share the link before the paper is accepted and published.
-
 Code and weights for **CoRef-DETR: Decoupled Global Context and Selective Boundary-Category Refinement for Underwater
 Instance Segmentation**.
 
